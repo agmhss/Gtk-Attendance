@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ta">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Adaptive Class Attendance Visual OCR</title>
+<script src="layout.js"></script>
+<style>
+body {
+  font-family: "Segoe UI", sans-serif;
+  margin: 20px;
+  background: #f3f1ff;
+  color: #222;
+}
+h2 { color: #4b0082; }
+button {
+  background: #4b0082; color: white; border: none;
+  padding: 8px 14px; margin: 5px;
+  border-radius: 6px; cursor: pointer; transition: 0.2s;
+}
+button:hover { background: #6a0dad; }
+input, textarea {
+  border: 1px solid #888; border-radius: 6px; padding: 5px;
+}
+#photo { max-width: 100%; border-radius: 10px; box-shadow: 0 0 8px #999; margin-top: 10px; }
+#grid {
+  position: absolute; top: 0; left: 0;
+  border: 2px dashed #4b0082;
+  cursor: move;
+}
+#photoBox {
+  position: relative; display: inline-block;
+}
+.seat {
+  position: absolute; text-align: center; font-size: 10px;
+  background: rgba(200,255,200,0.5);
+  border: 1px solid #666; border-radius: 4px; cursor: pointer;
+}
+.seat.absent { background: rgba(255,150,150,0.6); }
+#absentees, #history {
+  background: #fff; padding: 10px; margin-top: 20px;
+  border-radius: 8px; box-shadow: 0 0 5px #ccc;
+}
+table { border-collapse: collapse; width: 100%; }
+td, th { border: 1px solid #aaa; padding: 4px 8px; }
+th { background: #4b0082; color: white; }
+#alignmentControls {
+  margin-top: 10px;
+  background: #fff;
+  padding: 8px;
+  border-radius: 8px;
+  box-shadow: 0 0 5px #aaa;
+}
+</style>
+</head>
+
+<body>
+<h2>📷 Adaptive Class Attendance Visual OCR</h2>
+
+<!-- Teacher login -->
+<div id="teacherBox" style="margin-bottom:15px; background:white; padding:10px; border-radius:8px; box-shadow:0 0 5px #ccc;">
+  <label><b>👩‍🏫 Enter Your Name:</b></label>
+  <input type="text" id="teacherName" placeholder="Eg: Mr.Ravi">
+  <button id="setTeacher">Start</button>
+  <button id="switchTeacher" style="background:#999;">Switch Teacher</button>
+  <span id="activeTeacher" style="margin-left:15px; font-weight:bold; color:#4b0082;"></span>
+</div>
+
+<!-- Main controls -->
+<button id="setupBtn" style="background:#00897b;">⚙️ Setup Class</button>
+<p>Upload a classroom photo and mark absentees visually.</p>
+<input type="file" id="file" accept="image/*">
+
+<div id="photoBox">
+  <img id="photo" alt="Class photo">
+  <div id="grid"></div>
+</div>
+
+<!-- Alignment controls -->
+<div id="alignmentControls" style="display:none;">
+  <b>🧭 Adjust Grid Position & Size</b><br>
+  X: <input type="range" id="gridX" min="0" max="200" value="0">
+  Y: <input type="range" id="gridY" min="0" max="200" value="0"><br>
+  Width: <input type="range" id="gridW" min="50" max="150" value="100">
+  Height: <input type="range" id="gridH" min="50" max="150" value="100">
+</div>
+
+<div>
+  <button id="generate">Generate Absentee List</button>
+  <button id="save">Save Record</button>
+  <button id="viewHistory">View History</button>
+  <button id="clearHistory">Delete All Records</button>
+</div>
+
+<div id="absentees"></div>
+<div id="history"></div>
+
+<!-- Class setup panel -->
+<div id="setupPanel" style="display:none; background:white; padding:15px; margin-top:15px; border-radius:10px; box-shadow:0 0 5px #aaa;">
+  <h3>🧾 Class Setup</h3>
+  <label>Class Name:</label><br>
+  <input type="text" id="className" placeholder="Eg: Grade 10" style="width:100%; margin-bottom:10px;"><br>
+  <label>Section:</label><br>
+  <input type="text" id="section" placeholder="Eg: A" style="width:100%; margin-bottom:10px;"><br>
+  <label>Enter Roll Numbers or Student Names (comma or line separated):</label><br>
+  <textarea id="studentNames" rows="6" style="width:100%;" placeholder="1, 2, 3, 4, 5, 6"></textarea><br>
+  <label>Seats per row:</label>
+  <input type="number" id="cols" value="6" min="2" max="10" style="width:60px;">
+  <br><br>
+  <button id="saveSetup" style="background:#4b0082;">💾 Save Class Setup</button>
+  <button id="cancelSetup" style="background:#888;">Cancel</button>
+</div>
+
+<script>
+// ======================================================
+// GLOBAL VARIABLES
+// ======================================================
+let layout = window.defaultLayout || [];
+let absent = [];
+let seatBoxes = [];
+let teacher = "";
+let prefix = "";
+
+let gridPos = { x: 0, y: 0, w: 100, h: 100 };
+
+const photo = document.getElementById("photo");
+const grid = document.getElementById("grid");
+const absDiv = document.getElementById("absentees");
+const historyDiv = document.getElementById("history");
+const alignControls = document.getElementById("alignmentControls");
+
+// ======================================================
+// TEACHER LOGIN
+// ======================================================
+
+const tName = document.getElementById("teacherName");
+const tDisplay = document.getElementById("activeTeacher");
+
+document.getElementById("setTeacher").onclick = () => {
+  teacher = tName.value.trim();
+  if (!teacher) { alert("Enter your name first."); return; }
+  prefix = teacher.replace(/\s+/g, "_");
+  localStorage.setItem("currentTeacher", teacher);
+  tDisplay.textContent = "Active Teacher: " + teacher;
+  document.getElementById("teacherBox").style.background = "#e0ffe0";
+  loadLayout();
+};
+
+document.getElementById("switchTeacher").onclick = () => {
+  if (confirm("Switch to another teacher?")) {
+    localStorage.removeItem("currentTeacher");
+    location.reload();
+  }
+};
+
+window.onload = () => {
+  const saved = localStorage.getItem("currentTeacher");
+  if (saved) {
+    teacher = saved;
+    prefix = teacher.replace(/\s+/g, "_");
+    tDisplay.textContent = "Active Teacher: " + teacher;
+    tName.value = teacher;
+    document.getElementById("teacherBox").style.background = "#e0ffe0";
+    loadLayout();
+  } else {
+    // load from external layout.js
